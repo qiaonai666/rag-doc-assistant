@@ -1,0 +1,10 @@
+# 含 key 的旧文件，永远不要传到 GitHub
+step2.py
+step2_fixed.py
+.env
+*.key
+
+# Python 运行产生的文件
+.venv/
+__pycache__/
+*.pyc
