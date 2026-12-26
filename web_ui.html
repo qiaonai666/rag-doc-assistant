@@ -1,0 +1,760 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>专业课 RAG 文档助手</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #182028;
+      --surface-2: #202b36;
+      --border: #2c3a47;
+      --text: #eef2f6;
+      --muted: #9aa8b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+    .badge {
+      font-size: 12px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(59, 130, 246, 0.16);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.35);
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    select, button, input {
+      font-family: inherit;
+      font-size: 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 7px 10px;
+      outline: none;
+    }
+    select { max-width: 190px; }
+    button {
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover { border-color: #4b6178; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 16px;
+      font-size: 12px;
+      color: var(--muted);
+      background: rgba(24, 32, 40, 0.7);
+      border-bottom: 1px solid var(--border);
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+
+    .chat-box {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .welcome {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      line-height: 1.6;
+      font-size: 14px;
+    }
+    .welcome h3 { margin: 0 0 8px; font-size: 15px; }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .chip {
+      font-size: 12px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: #fff; }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      max-width: 88%;
+      gap: 6px;
+    }
+    .msg.user { align-self: flex-end; align-items: flex-end; }
+    .msg.ai { align-self: flex-start; align-items: flex-start; width: 100%; max-width: 88%; }
+    .bubble {
+      padding: 11px 14px;
+      border-radius: 12px;
+      line-height: 1.65;
+      font-size: 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user .bubble {
+      background: var(--accent);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.ai .bubble {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+      width: 100%;
+    }
+    .msg.ai.blocked .bubble {
+      border-color: rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.08);
+    }
+    .msg.ai.error .bubble {
+      border-color: rgba(239, 68, 68, 0.5);
+      background: rgba(239, 68, 68, 0.1);
+    }
+
+    details.sources {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    details.sources summary {
+      cursor: pointer;
+      user-select: none;
+      color: #cbd5e1;
+      font-weight: 500;
+    }
+    .src-item {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      line-height: 1.55;
+      white-space: pre-wrap;
+      color: #cbd5e1;
+    }
+    .score-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      margin-right: 6px;
+    }
+    .score-high { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .score-mid { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .score-low { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+
+    .composer {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+    textarea {
+      flex: 1;
+      resize: none;
+      min-height: 44px;
+      max-height: 140px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      line-height: 1.45;
+      outline: none;
+    }
+    textarea:focus { border-color: var(--accent); }
+    .send-btn { height: 44px; padding: 0 18px; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal h3 { margin: 0; font-size: 16px; }
+    .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    .field label { color: #cbd5e1; }
+    .field small { color: var(--muted); font-size: 12px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+    @media (max-width: 640px) {
+      header { padding: 10px 12px; }
+      .msg, .msg.ai { max-width: 96%; }
+      .composer { padding: 10px 12px; }
+      select { max-width: 140px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <span>RAG 文档助手</span>
+        <span class="badge">严格防幻觉版</span>
+      </div>
+      <div class="toolbar">
+        <select id="docSelect" title="选择资料库"></select>
+        <input id="fileInput" type="file" accept=".txt,.md" hidden />
+        <button id="uploadBtn" type="button">+ 上传资料</button>
+        <button id="clearBtn" type="button">清空对话</button>
+        <button id="settingsBtn" type="button">设置</button>
+        <button id="shutdownBtn" type="button" style="color: #fca5a5;">退出后台</button>
+      </div>
+    </header>
+
+    <div class="status-bar">
+      <span id="keyStatus"><span class="dot warn"></span>正在连接本地服务...</span>
+      <span id="ragParams">阈值 0.45 · Top 3 · Temp 0.1</span>
+    </div>
+
+    <div id="chatBox" class="chat-box">
+      <div class="welcome">
+        <h3>你可以随时向当前资料库提问</h3>
+        <div>回答严格基于匹配到的资料片段；低于相似度阈值的问题会直接拦截，不让大模型编造。点下面示例试试：</div>
+        <div class="chips">
+          <span class="chip" data-q="什么是 RAG？它的核心流程是什么？">什么是 RAG？</span>
+          <span class="chip" data-q="RRF 是什么？">RRF 是什么？（测混合检索）</span>
+          <span class="chip" data-q="今天北京天气怎么样？">测试防幻觉：今天北京天气怎么样？</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <textarea id="questionInput" rows="1" placeholder="输入问题（Enter 发送，Shift+Enter 换行）..."></textarea>
+      <button id="sendBtn" class="primary send-btn" type="button">发送</button>
+    </div>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>助手设置</h3>
+      <div class="field">
+        <label for="apiKeyInput">API Key（留空表示保持现状）</label>
+        <input id="apiKeyInput" type="password" placeholder="sk-..." />
+        <small id="keyHint">仅保存在本机 local_config.json（已加入 .gitignore，不会上传 GitHub）</small>
+      </div>
+      <div class="field">
+        <label for="apiUrlInput">接口地址（API URL）</label>
+        <input id="apiUrlInput" type="text" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions" />
+      </div>
+      <div class="field">
+        <label for="modelInput">对话模型名称</label>
+        <input id="modelInput" type="text" list="modelPresets" placeholder="例如：deepseek-v4-flash-0731 或 qwen-plus" />
+        <datalist id="modelPresets">
+          <option value="deepseek-v4-flash-0731"></option>
+          <option value="qwen-plus"></option>
+          <option value="qwen-turbo"></option>
+          <option value="qwen-max"></option>
+        </datalist>
+      </div>
+      <div class="field">
+        <label for="searchModeSelect">检索模式</label>
+        <select id="searchModeSelect">
+          <option value="hybrid">混合检索（向量 + BM25 + RRF 融合，推荐）</option>
+          <option value="vector">仅向量检索（对比用）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="rerankSelect">本地 Rerank 精排（bge-reranker-base）</label>
+        <select id="rerankSelect">
+          <option value="true" selected>开启（推荐，初筛 Top-15 后重排；无本地模型自动回退）</option>
+          <option value="false">关闭（仅用混合检索，速度更快）</option>
+        </select>
+        <small id="rerankHint">仅读取本机已缓存模型，绝不联网卡顿；防幻觉拦截仍由向量阈值先行把关。</small>
+      </div>
+      <div class="field">
+        <label for="thresholdInput">防幻觉相似度阈值：<span id="thresholdVal">0.45</span></label>
+        <input id="thresholdInput" type="range" min="0.20" max="0.75" step="0.05" value="0.45" />
+        <small>低于此分数直接拒答，调高更严格，调低更宽松。</small>
+      </div>
+      <div class="field">
+        <label for="topKInput">引用片段数量（Top-K）</label>
+        <select id="topKInput">
+          <option value="1">1 段</option>
+          <option value="2">2 段</option>
+          <option value="3" selected>3 段（推荐）</option>
+          <option value="4">4 段</option>
+          <option value="5">5 段</option>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button id="closeSettingsBtn" type="button">取消</button>
+        <button id="saveSettingsBtn" class="primary" type="button">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 局域网口令弹窗 -->
+  <div id="authModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>局域网访问验证</h3>
+      <div class="field">
+        <label for="passcodeInput">请输入电脑启动黑框里显示的 6 位访问口令</label>
+        <input id="passcodeInput" type="password" inputmode="numeric" placeholder="例如：123456" />
+        <small id="authErr" style="color: var(--danger);"></small>
+      </div>
+      <div class="modal-actions">
+        <button id="verifyBtn" class="primary" type="button">进入使用</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const chatBox = document.getElementById("chatBox");
+    const docSelect = document.getElementById("docSelect");
+    const fileInput = document.getElementById("fileInput");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const settingsBtn = document.getElementById("settingsBtn");
+    const shutdownBtn = document.getElementById("shutdownBtn");
+    const questionInput = document.getElementById("questionInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const keyStatus = document.getElementById("keyStatus");
+    const ragParams = document.getElementById("ragParams");
+
+    const settingsModal = document.getElementById("settingsModal");
+    const apiKeyInput = document.getElementById("apiKeyInput");
+    const apiUrlInput = document.getElementById("apiUrlInput");
+    const keyHint = document.getElementById("keyHint");
+    const modelInput = document.getElementById("modelInput");
+    const thresholdInput = document.getElementById("thresholdInput");
+    const thresholdVal = document.getElementById("thresholdVal");
+    const searchModeSelect = document.getElementById("searchModeSelect");
+    const rerankSelect = document.getElementById("rerankSelect");
+    const rerankHint = document.getElementById("rerankHint");
+    const topKInput = document.getElementById("topKInput");
+    const closeSettingsBtn = document.getElementById("closeSettingsBtn");
+    const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+
+    const authModal = document.getElementById("authModal");
+    const passcodeInput = document.getElementById("passcodeInput");
+    const authErr = document.getElementById("authErr");
+    const verifyBtn = document.getElementById("verifyBtn");
+
+    let state = {
+      lan_mode: false,
+      search_mode: "hybrid",
+      use_rerank: true,
+      rerank_available: false,
+      threshold: 0.45,
+      top_k: 3,
+      temperature: 0.1,
+      model: "qwen-plus",
+      has_key: false,
+      passcode: sessionStorage.getItem("rag_passcode") || ""
+    };
+
+    function authHeaders() {
+      const h = { "Content-Type": "application/json" };
+      if (state.passcode) h["X-Access-Code"] = state.passcode;
+      return h;
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+        state = { ...state, ...data };
+        renderStatus(data);
+        if (data.lan_mode) {
+          await checkPasscode();
+        }
+      } catch (e) {
+        keyStatus.innerHTML = `<span class="dot warn"></span>无法连接本地服务，请确认启动窗口未关闭`;
+      }
+    }
+
+    function renderStatus(data) {
+      const prev = docSelect.value;
+      docSelect.innerHTML = "";
+      (data.docs || []).forEach(d => {
+        const opt = document.createElement("option");
+        opt.value = d.id;
+        opt.textContent = `[${d.source}] ${d.name}`;
+        docSelect.appendChild(opt);
+      });
+      if (prev && [...docSelect.options].some(o => o.value === prev)) {
+        docSelect.value = prev;
+      } else if (data.default_doc) {
+        docSelect.value = data.default_doc;
+      }
+
+      if (data.has_key) {
+        keyStatus.innerHTML = `<span class="dot ok"></span>API Key 已就绪（${data.masked_key}） · 模型 ${data.model}`;
+        keyHint.textContent = `当前已配置：${data.masked_key}（仅保存在本机，不会传到 GitHub）`;
+      } else {
+        keyStatus.innerHTML = `<span class="dot warn"></span>未配置 API Key，请点击右上角「设置」填入`;
+      }
+      const modeLabel = (data.search_mode || "hybrid") === "hybrid" ? "混合检索(RRF)" : "仅向量";
+      const rerankLabel = data.use_rerank
+        ? (data.rerank_available ? "Rerank开" : "Rerank未缓存(自动回退)")
+        : "Rerank关";
+      ragParams.textContent = `${modeLabel} · ${rerankLabel} · 阈值 ${Number(data.threshold).toFixed(2)} · Top ${data.top_k} · Temp ${data.temperature}`;
+      apiUrlInput.value = data.api_url || "";
+      modelInput.value = data.model || "qwen-plus";
+      searchModeSelect.value = data.search_mode || "hybrid";
+      rerankSelect.value = String(data.use_rerank !== false);
+      rerankHint.textContent = data.rerank_available
+        ? "已检测到本机缓存模型，可直接使用；防幻觉拦截仍由向量阈值先行把关。"
+        : "未检测到本机 Rerank 缓存，开启后会自动回退到混合检索（不会卡顿或强制下载）。";
+      thresholdInput.value = data.threshold ?? 0.45;
+      thresholdVal.textContent = Number(thresholdInput.value).toFixed(2);
+      topKInput.value = String(data.top_k ?? 3);
+    }
+
+    async function checkPasscode() {
+      if (!state.passcode) {
+        authModal.classList.add("open");
+        return false;
+      }
+      const res = await fetch("/api/verify", { headers: authHeaders() });
+      if (res.status === 401) {
+        authModal.classList.add("open");
+        return false;
+      }
+      authModal.classList.remove("open");
+      return true;
+    }
+
+    verifyBtn.addEventListener("click", async () => {
+      state.passcode = passcodeInput.value.trim();
+      const res = await fetch("/api/verify", { headers: authHeaders() });
+      if (res.ok) {
+        sessionStorage.setItem("rag_passcode", state.passcode);
+        authErr.textContent = "";
+        authModal.classList.remove("open");
+      } else {
+        authErr.textContent = "口令不正确，请核对电脑黑框里的 6 位数字";
+      }
+    });
+
+    function appendMessage(role, text, extra = {}) {
+      const wrap = document.createElement("div");
+      wrap.className = `msg ${role}` + (extra.blocked ? " blocked" : "") + (extra.error ? " error" : "");
+
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      bubble.textContent = text;
+      wrap.appendChild(bubble);
+
+      if (extra.sources && extra.sources.length) {
+        const details = document.createElement("details");
+        details.className = "sources";
+        const summary = document.createElement("summary");
+        summary.textContent = `查看引用资料与相似度（最高 ${Number(extra.top_score || extra.sources[0].score).toFixed(3)}，共 ${extra.sources.length} 段）`;
+        details.appendChild(summary);
+
+        if (extra.rewritten_query) {
+          const rw = document.createElement("div");
+          rw.className = "src-item";
+          rw.style.color = "var(--muted)";
+          rw.textContent = `已自动改写查询：${extra.rewritten_query}`;
+          details.appendChild(rw);
+        }
+
+        if (extra.rerank_fallback) {
+          const fb = document.createElement("div");
+          fb.className = "src-item";
+          fb.style.color = "var(--muted)";
+          fb.textContent = "提示：未检测到本地 Rerank 模型或加载失败，本次已自动回退混合检索。";
+          details.appendChild(fb);
+        }
+
+        extra.sources.forEach((s, idx) => {
+          const item = document.createElement("div");
+          item.className = "src-item";
+          const vecScore = Number(s.vec_score ?? s.score ?? 0);
+          const cls = vecScore >= state.threshold ? "score-high" : (vecScore >= state.threshold * 0.8 ? "score-mid" : "score-low");
+          const rerankText = s.rerank_score !== null && s.rerank_score !== undefined ? ` · 重排 ${Number(s.rerank_score).toFixed(3)}` : "";
+          const vecRank = s.vec_rank ? ` · 向量第${s.vec_rank}名` : "";
+          const bm25Text = s.bm25_rank ? ` · BM25第${s.bm25_rank}名` : "";
+          const rrfText = s.rrf_score !== null && s.rrf_score !== undefined ? ` · RRF ${Number(s.rrf_score).toFixed(4)}` : "";
+          item.innerHTML = `<span class="score-pill ${cls}">片段${idx + 1} · 向量 ${vecScore.toFixed(3)}${rerankText}${vecRank}${bm25Text}${rrfText}</span>`;
+          const span = document.createElement("span");
+          span.textContent = s.text;
+          item.appendChild(span);
+          details.appendChild(item);
+        });
+        wrap.appendChild(details);
+      }
+
+      chatBox.appendChild(wrap);
+      chatBox.scrollTop = chatBox.scrollHeight;
+      return wrap;
+    }
+
+    const MAX_QUESTION_LEN = 500;
+
+    async function sendQuestion(customText) {
+      const q = (customText ?? questionInput.value).trim();
+      if (!q || sendBtn.disabled) return;
+      if (!/[0-9a-zA-Z\u4e00-\u9fff]/.test(q)) {
+        appendMessage("ai", "问题至少要包含文字或数字，请重新输入。", { error: true });
+        return;
+      }
+      if (q.length > MAX_QUESTION_LEN) {
+        appendMessage("ai", `问题过长（当前 ${q.length} 字，最多 ${MAX_QUESTION_LEN} 字），请精简后再提问。`, { error: true });
+        return;
+      }
+      if (!state.has_key && !confirm("还没有配置通义千问 API Key（低于阈值的测试问题仍可拦截演示）。是否继续发送？")) {
+        settingsModal.classList.add("open");
+        return;
+      }
+
+      questionInput.value = "";
+      questionInput.style.height = "44px";
+      appendMessage("user", q);
+      const loadingMsg = appendMessage("ai", "正在检索资料并思考中...");
+      sendBtn.disabled = true;
+
+      try {
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            question: q,
+            doc_id: docSelect.value,
+            search_mode: state.search_mode,
+            use_rerank: Boolean(state.use_rerank),
+            threshold: Number(state.threshold),
+            top_k: Number(state.top_k),
+            temperature: Number(state.temperature),
+            model: state.model
+          })
+        });
+        const data = await res.json();
+        loadingMsg.remove();
+
+        if (res.status === 401) {
+          authModal.classList.add("open");
+          appendMessage("ai", "访问口令已失效，请重新输入。", { error: true });
+        } else if (!res.ok) {
+          appendMessage("ai", data.error || "请求出错", { error: true, sources: data.sources });
+        } else {
+          appendMessage("ai", data.answer, {
+            blocked: data.blocked_by_threshold,
+            top_score: data.top_score,
+            rewritten_query: data.rewritten_query,
+            rerank_fallback: data.rerank_fallback,
+            sources: data.sources
+          });
+        }
+      } catch (e) {
+        loadingMsg.remove();
+        appendMessage("ai", "网络或服务连接失败，请确认程序仍在运行。", { error: true });
+      } finally {
+        sendBtn.disabled = false;
+        questionInput.focus();
+      }
+    }
+
+    sendBtn.addEventListener("click", () => sendQuestion());
+    questionInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendQuestion();
+      }
+    });
+    questionInput.addEventListener("input", () => {
+      questionInput.style.height = "44px";
+      questionInput.style.height = Math.min(questionInput.scrollHeight, 140) + "px";
+    });
+
+    document.querySelectorAll(".chip").forEach(el => {
+      el.addEventListener("click", () => sendQuestion(el.dataset.q));
+    });
+
+    clearBtn.addEventListener("click", () => {
+      const welcome = chatBox.firstElementChild;
+      chatBox.innerHTML = "";
+      if (welcome) chatBox.appendChild(welcome);
+    });
+
+    uploadBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async () => {
+      const f = fileInput.files[0];
+      if (!f) return;
+      const content = await f.text();
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = "索引中...";
+      try {
+        const res = await fetch("/api/upload", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ filename: f.name, content })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.error || "上传失败");
+        } else {
+          await loadStatus();
+          docSelect.value = data.doc.id;
+          appendMessage("ai", `已导入资料「${data.doc.name}」（共切分 ${data.chunk_count} 个片段），现在可以直接针对这份资料提问了。`);
+        }
+      } catch (e) {
+        alert("上传失败：" + e.message);
+      } finally {
+        fileInput.value = "";
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "+ 上传资料";
+      }
+    });
+
+    settingsBtn.addEventListener("click", () => settingsModal.classList.add("open"));
+    closeSettingsBtn.addEventListener("click", () => settingsModal.classList.remove("open"));
+    thresholdInput.addEventListener("input", () => {
+      thresholdVal.textContent = Number(thresholdInput.value).toFixed(2);
+    });
+
+    saveSettingsBtn.addEventListener("click", async () => {
+      saveSettingsBtn.disabled = true;
+      try {
+        const res = await fetch("/api/settings", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            qwen_api_key: apiKeyInput.value.trim(),
+            api_url: apiUrlInput.value.trim(),
+            model: modelInput.value.trim(),
+            search_mode: searchModeSelect.value,
+            use_rerank: rerankSelect.value === "true",
+            threshold: Number(thresholdInput.value),
+            top_k: Number(topKInput.value)
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.error || "保存失败");
+          return;
+        }
+        apiKeyInput.value = "";
+        settingsModal.classList.remove("open");
+        await loadStatus();
+      } finally {
+        saveSettingsBtn.disabled = false;
+      }
+    });
+
+    shutdownBtn.addEventListener("click", async () => {
+      if (!confirm("确定关闭后台服务吗？关闭后需要重新双击启动脚本才能使用。")) return;
+      shutdownBtn.disabled = true;
+      try {
+        const res = await fetch("/api/shutdown", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({})
+        });
+        if (res.ok) {
+          keyStatus.innerHTML = `<span class="dot warn"></span>后台服务已安全退出`;
+          sendBtn.disabled = true;
+          appendMessage("ai", "后台服务已安全退出，现在可以直接关闭这个浏览器标签页了。");
+        } else {
+          const data = await res.json().catch(() => ({}));
+          alert(data.error || "退出失败");
+          shutdownBtn.disabled = false;
+        }
+      } catch (e) {
+        keyStatus.innerHTML = `<span class="dot warn"></span>后台服务已退出`;
+      }
+    });
+
+    loadStatus();
+  </script>
+</body>
+</html>
