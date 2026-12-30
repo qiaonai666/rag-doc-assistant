@@ -70,7 +70,51 @@ python rag.py
 
 把手动评测变成一键脚本 eval_auto.py：32 题（25 资料内 + 2 资料外 + 2 注入 + 3 输入护栏）自动发题、判定、出通过率表和 eval_report.md。2026-12-25 端到端实测：总通过率 32/32（100%），资料内 Top-1/Top-3 均 25/25，护栏拦截 7/7。首跑唯一失败题「CoT和ToT有什么区别」源于资料原文缺缩写，补上 CoT/ToT 缩写后复跑命中第 1 名——评测发现问题、修复、复跑验证的完整闭环。改任何参数先跑评测看通过率掉没掉，不再凭感觉。
 
+### Docker 容器化部署（第九步）
+
+已补齐容器部署所需配置：`Dockerfile`、`docker-compose.yml`、`requirements.txt`、`.dockerignore`、`.env.example`，并对 `web_app.py` 做了容器友好适配（支持环境变量监听 `0.0.0.0`、独立数据卷 `RAG_DATA_DIR`、口令保护 `RAG_PASSCODE`、优雅退出 `SIGTERM`，以及容器内自动隐藏并禁用网页关服接口）。
+
+#### 快速启动（本机 Docker Desktop 或云服务器均可）
+
+```powershell
+# 1. 复制环境变量模板（.env 已在 .gitignore 中忽略，不会上传 GitHub）
+Copy-Item .env.example .env
+#    按需编辑 .env 填入 QWEN_API_KEY（留空也能启动，后续在网页右上角「设置」里填）
+#    如果是云服务器/公网部署，请务必在 .env 中设置 RAG_PASSCODE 访问口令
+
+# 2. 一键构建并后台启动（采用 CPU 版 PyTorch，体积精简）
+docker compose up -d --build
+
+# 3. 查看启动日志（首次启动会自动拉取 bge-small-zh-v1.5 并持久化到模型卷）
+docker compose logs -f
+```
+
+启动后浏览器访问 `http://localhost:8765`（云服务器换成 `http://服务器IP:8765`）。停止服务用 `docker compose down`。
+
+#### 容器版自动回归验收
+
+容器跑起来后，可直接用自动评测脚本对容器做 32 题端到端验收：
+
+```powershell
+# 免口令模式
+python eval_auto.py --url http://127.0.0.1:8765
+
+# 开启了 RAG_PASSCODE 口令保护时
+python eval_auto.py --url http://127.0.0.1:8765 --passcode 你的口令
+```
+
+> **模型缓存小贴士**：默认构建不会把模型打进镜像，而是在首次运行时下载并持久化到 Docker 卷 `rag_models`（重建容器不重复下载）。如需打成离线自包含镜像，可在 `.env` 里把 `PRELOAD_EMBED_MODEL=1`（可选 `PRELOAD_RERANK_MODEL=1`）后再构建；Windows 本机已有 HuggingFace / ModelScope 缓存时，也可新建不入库的 `docker-compose.override.yml` 以只读方式挂载宿主机缓存免下载。
+
+#### 本机实测验证记录（2026-12-29）
+
+- **构建与体积**：Windows 11（WSL2 + Docker Desktop `4.103.0` / Engine `29.10.2`），配合清华 PyPI 与南大 NJU CPU PyTorch 镜像构建成功；`rag-assistant:latest` 压缩体积 **484 MB**（磁盘占用约 **2.2 GB**，无 CUDA 冗余），容器状态 **`healthy`**，`/app` 内无任何密钥或本地配置泄露。
+- **容器安全校验**：未配置口令下网页端与 `/api/status` 正常返回，`/api/shutdown` 已禁用并返回 `HTTP 403`（界面隐藏退出按钮）；开启 `RAG_PASSCODE` 后无口令访问 `/api/ask` 返回 `HTTP 401`。
+- **容器端 32 题回归（`eval_auto.py`，未配 API Key 状态）**：
+  - **护栏拦截 7/7（100%）**：资料外阈值拦截 2/2（天气 `0.358`、菜谱 `0.414`）、提示词注入及加空格绕过拦截 2/2、空输入/纯符号/超长输入 `HTTP 400` 3/3。
+  - **资料内召回 24/25 直接命中第 1 名**（CPU 重排均耗时约 **700 ms/题**；唯一未命中的口语题 `B06` 及 LLM 回答层的 `HTTP 500` 提示均因容器内未填 API Key，填入后可复跑完整 32/32）。
+- **实测顺手修复**：修复 `web_app.py` 原本把 `requirements.txt` 扫描进下拉资料列表的小问题，并在缓存重建后验证 `/api/status` 仅返回 `root:我的资料.txt`。
+
 ## 下一步
 
-- Docker 部署：把本地网页版真正上线
-- 把本地网页版代码整理后补进仓库（先排除含 key 的本地配置文件）
+- 部署到云服务器时，将 `.env` 中的 `RAG_PASSCODE` 设为强口令并配置 HTTPS 反向代理
+- 按需接入更多个人笔记资料并扩充评测题库

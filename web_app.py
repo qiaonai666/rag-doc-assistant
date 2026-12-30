@@ -16,6 +16,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import socket
 import socketserver
 import sys
@@ -31,10 +32,12 @@ import jieba
 from rank_bm25 import BM25Okapi
 
 BASE_DIR = Path(__file__).resolve().parent
+_ENV_DATA_DIR = os.environ.get("RAG_DATA_DIR", "").strip()
+DATA_DIR = Path(_ENV_DATA_DIR).expanduser() if _ENV_DATA_DIR else BASE_DIR
 UI_FILE = BASE_DIR / "web_ui.html"
-CONFIG_FILE = BASE_DIR / "local_config.json"
-USER_DOCS_DIR = BASE_DIR / "user_docs"
-LOG_FILE = BASE_DIR / "rag_server.log"
+CONFIG_FILE = DATA_DIR / "local_config.json"
+USER_DOCS_DIR = DATA_DIR / "user_docs"
+LOG_FILE = DATA_DIR / "rag_server.log"
 DEFAULT_DOC = "我的资料.txt"
 DEFAULT_MODEL_NAME = "BAAI/bge-small-zh-v1.5"
 DEFAULT_RERANK_MODEL_NAME = "BAAI/bge-reranker-base"
@@ -98,9 +101,14 @@ _LAN_MODE: bool = False
 _SERVER_INSTANCE: Any = None
 
 
+def is_shutdown_allowed() -> bool:
+    return os.environ.get("RAG_DISABLE_SHUTDOWN", "0").strip().lower() not in {"1", "true", "yes", "on"}
+
+
 def ensure_stdio() -> None:
     """pythonw 无黑框运行时 stdout/stderr 为 None，重定向到本地日志文件防止第三方库报错。"""
     if sys.stdout is None or sys.stderr is None:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         log_fp = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
         if sys.stdout is None:
             sys.stdout = log_fp
@@ -120,6 +128,7 @@ def load_local_config() -> dict[str, Any]:
 def save_local_config(updates: dict[str, Any]) -> dict[str, Any]:
     cfg = load_local_config()
     cfg.update(updates)
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     return cfg
 
@@ -168,8 +177,10 @@ def resolve_rerank_model_source() -> str | None:
         if p.exists():
             return str(p)
 
-    # 优先检测常见本地缓存目录（魔搭 ModelScope 缓存）
-    ms_dir = Path.home() / ".cache" / "modelscope" / "BAAI" / "bge-reranker-base"
+    # 优先检测常见本地缓存目录（魔搭 ModelScope 缓存，支持 MODELSCOPE_CACHE 环境变量）
+    ms_root_env = os.environ.get("MODELSCOPE_CACHE", "").strip()
+    ms_root = Path(ms_root_env).expanduser() if ms_root_env else (Path.home() / ".cache" / "modelscope")
+    ms_dir = ms_root / "BAAI" / "bge-reranker-base"
     if (ms_dir / "config.json").exists() and (
         (ms_dir / "model.safetensors").exists() or (ms_dir / "pytorch_model.bin").exists()
     ):
@@ -247,7 +258,7 @@ def list_available_docs() -> list[dict[str, Any]]:
     # 根目录示例资料（*.txt / *.md，排除说明文件）
     for p in sorted(BASE_DIR.iterdir()):
         if p.is_file() and p.suffix.lower() in {".txt", ".md"}:
-            if p.name.lower() in {"readme.md"} or "上传github" in p.name.lower():
+            if p.name.lower() in {"readme.md", "requirements.txt"} or "上传github" in p.name.lower():
                 continue
             docs.append({"id": f"root:{p.name}", "name": p.name, "source": "项目示例", "path": p})
 
@@ -579,6 +590,7 @@ class RagRequestHandler(http.server.BaseHTTPRequestHandler):
                 200,
                 {
                     "lan_mode": _LAN_MODE,
+                    "allow_shutdown": is_shutdown_allowed(),
                     "has_key": bool(api_key),
                     "masked_key": mask_key(api_key),
                     "key_from_env": bool(os.environ.get("QWEN_API_KEY", "").strip()),
@@ -807,6 +819,9 @@ class RagRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/shutdown":
+            if not is_shutdown_allowed():
+                self._send_json(403, {"error": "当前为容器/服务部署模式，已禁用网页关服；请使用 docker compose down 停止服务。"})
+                return
             self._send_json(200, {"ok": True, "message": "服务即将关闭"})
             def _stop() -> None:
                 if _SERVER_INSTANCE is not None:
@@ -835,39 +850,58 @@ def main() -> None:
 
     ensure_stdio()
 
+    default_port = int(os.environ.get("RAG_PORT", "8765"))
+    default_host = os.environ.get("RAG_HOST", "").strip()
+    default_passcode = os.environ.get("RAG_PASSCODE", "").strip()
+    env_lan = os.environ.get("RAG_LAN", "0").strip().lower() in {"1", "true", "yes", "on"}
+    env_no_browser = os.environ.get("RAG_NO_BROWSER", "0").strip().lower() in {"1", "true", "yes", "on"}
+
     parser = argparse.ArgumentParser(description="RAG 文档助手网页外壳")
-    parser.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
-    parser.add_argument("--lan", action="store_true", help="允许同一 Wi-Fi 局域网内的手机访问")
-    parser.add_argument("--passcode", type=str, default="", help="局域网访问口令（留空则自动生成 6 位数字）")
+    parser.add_argument("--host", type=str, default=default_host, help="监听地址（默认 127.0.0.1；容器/局域网可用 0.0.0.0）")
+    parser.add_argument("--port", type=int, default=default_port, help="监听端口（默认 8765）")
+    parser.add_argument("--lan", action="store_true", help="允许同一 Wi-Fi 局域网内的手机访问（启用口令保护）")
+    parser.add_argument("--passcode", type=str, default=default_passcode, help="访问口令（留空且开启 --lan 时自动生成 6 位数字）")
     parser.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
     args = parser.parse_args()
 
-    _LAN_MODE = args.lan
+    no_browser = bool(args.no_browser or env_no_browser)
+    passcode = args.passcode.strip()
+    _LAN_MODE = bool(args.lan or env_lan or passcode)
     if _LAN_MODE:
-        _LAN_PASSCODE = args.passcode.strip() or f"{secrets.randbelow(900000) + 100000}"
+        _LAN_PASSCODE = passcode or f"{secrets.randbelow(900000) + 100000}"
+
+    host = args.host.strip() or ("0.0.0.0" if _LAN_MODE else "127.0.0.1")
 
     local_url = f"http://127.0.0.1:{args.port}"
     # 若本机非局域网模式且服务已在后台运行，直接打开浏览器并退出，避免重复启动报错
-    if not _LAN_MODE and is_server_running(args.port):
-        if not args.no_browser:
+    if not _LAN_MODE and host == "127.0.0.1" and is_server_running(args.port):
+        if not no_browser:
             webbrowser.open(local_url)
         return
 
-    host = "0.0.0.0" if _LAN_MODE else "127.0.0.1"
     server = ThreadingHTTPServer((host, args.port), RagRequestHandler)
     _SERVER_INSTANCE = server
     actual_port = server.server_address[1]
 
+    if hasattr(signal, "SIGTERM"):
+        def _handle_sigterm(signum: int, frame: Any) -> None:
+            print("\n收到停止信号，正在安全关闭服务...", flush=True)
+            threading.Thread(target=server.shutdown, daemon=True).start()
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+
     local_url = f"http://127.0.0.1:{actual_port}"
     print("=" * 54)
     print("  专业课 RAG 文档助手（网页版已启动）")
+    print(f"  监听地址：{host}:{actual_port}")
     print(f"  本机访问：{local_url}")
     if _LAN_MODE:
         lan_ip = get_lan_ip()
-        print(f"  手机访问（同一 Wi-Fi）：http://{lan_ip}:{actual_port}")
-        print(f"  局域网访问口令：{_LAN_PASSCODE}")
-        print("  提示：如果手机打不开，请在 Windows 防火墙放行 Python。")
-    print("  关闭此窗口即可退出服务。")
+        print(f"  局域网/外部访问：http://{lan_ip}:{actual_port}")
+        print(f"  访问口令：{_LAN_PASSCODE}")
+        if is_shutdown_allowed():
+            print("  提示：如果手机打不开，请在 Windows 防火墙放行 Python。")
+    print("  数据目录：" + str(DATA_DIR))
+    print("  按 Ctrl+C 或关闭窗口即可退出服务。")
     print("=" * 54)
 
     # 后台预热向量模型与默认资料，减少首次提问等待
@@ -880,7 +914,7 @@ def main() -> None:
 
     threading.Thread(target=_warmup, daemon=True).start()
 
-    if not args.no_browser:
+    if not no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(local_url)).start()
 
     try:

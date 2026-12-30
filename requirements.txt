@@ -1,0 +1,5 @@
+# RAG 文档助手 Python 依赖
+# 注：Dockerfile 会先安装 CPU 版 PyTorch，再安装本文件依赖，避免拉取数 GB 的 CUDA 体积
+sentence-transformers>=3.0.0
+rank-bm25>=0.2.2
+jieba>=0.42.1

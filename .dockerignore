@@ -1,0 +1,18 @@
+# 严禁把本地密钥、虚拟环境、日志与用户私密资料打进镜像
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+local_config.json
+.env
+.env.*
+*.key
+*.log
+user_docs/
+data/
+docker-compose.override.yml
+.git/
+.gitignore
+*.bat
+step*.py
+eval_report.md

@@ -5,10 +5,12 @@ step3.py
 .env
 *.key
 
-# 网页版本地配置（含 key）、日志和用户上传资料
+# 网页版本地配置（含 key）、日志、上传资料、Docker 运行数据与本机覆盖配置
 local_config.json
 *.log
 user_docs/
+data/
+docker-compose.override.yml
 
 # Python 运行产生的文件
 .venv/

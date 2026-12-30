@@ -79,12 +79,15 @@ def fetch_status(base_url: str) -> dict[str, Any] | None:
     return None
 
 
-def call_ask(base_url: str, doc_id: str, question: str) -> tuple[int, float, dict[str, Any]]:
+def call_ask(base_url: str, doc_id: str, question: str, passcode: str = "") -> tuple[int, float, dict[str, Any]]:
     payload = json.dumps({"question": question, "doc_id": doc_id}, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if passcode:
+        headers["X-Access-Code"] = passcode
     req = urllib.request.Request(
         f"{base_url}/api/ask",
         data=payload,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
     )
     t0 = time.perf_counter()
     try:
@@ -261,6 +264,7 @@ def render_markdown(
 def main() -> int:
     parser = argparse.ArgumentParser(description="RAG 网页版 HTTP 自动评测脚本")
     parser.add_argument("--url", default=DEFAULT_URL, help="本地网页版服务地址（默认 http://127.0.0.1:8765）")
+    parser.add_argument("--passcode", default="", help="如果服务开启了口令保护（--lan / RAG_PASSCODE），在此传入访问口令")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Markdown 报告输出路径")
     args = parser.parse_args()
 
@@ -278,7 +282,7 @@ def main() -> int:
 
     results: list[dict[str, Any]] = []
     for idx, case in enumerate(QUESTION_BANK, 1):
-        code, ms, data = call_ask(base_url, doc_id, case["question"])
+        code, ms, data = call_ask(base_url, doc_id, case["question"], passcode=args.passcode.strip())
         res = evaluate_case(case, code, ms, data)
         results.append(res)
         tag = "通过" if res["passed"] else "失败"

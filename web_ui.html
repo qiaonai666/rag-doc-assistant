@@ -383,9 +383,9 @@
   <!-- 局域网口令弹窗 -->
   <div id="authModal" class="modal-backdrop">
     <div class="modal">
-      <h3>局域网访问验证</h3>
+      <h3>访问验证</h3>
       <div class="field">
-        <label for="passcodeInput">请输入电脑启动黑框里显示的 6 位访问口令</label>
+        <label for="passcodeInput">请输入访问口令（局域网版见启动黑框 6 位数字，Docker 版见配置口令）</label>
         <input id="passcodeInput" type="password" inputmode="numeric" placeholder="例如：123456" />
         <small id="authErr" style="color: var(--danger);"></small>
       </div>
@@ -496,6 +496,7 @@
       thresholdInput.value = data.threshold ?? 0.45;
       thresholdVal.textContent = Number(thresholdInput.value).toFixed(2);
       topKInput.value = String(data.top_k ?? 3);
+      shutdownBtn.style.display = data.allow_shutdown === false ? "none" : "";
     }
 
     async function checkPasscode() {
