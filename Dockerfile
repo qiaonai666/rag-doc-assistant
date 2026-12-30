@@ -41,7 +41,8 @@ RUN if [ "${PRELOAD_EMBED_MODEL}" = "1" ]; then \
     fi
 
 # 4. 仅显式复制运行所需代码与默认知识库（双重防护，绝不打包 local_config.json/.env）
-COPY web_app.py web_ui.html rag.py 我的资料.txt ./
+ENV RAG_DB_PATH=/app/data/rag.db
+COPY web_app.py web_ui.html rag.py rag_db.py corpus_cli.py 我的资料.txt ./
 
 EXPOSE 8765
 

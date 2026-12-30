@@ -21,6 +21,7 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,6 +32,8 @@ from typing import Any
 import jieba
 from rank_bm25 import BM25Okapi
 
+import rag_db
+
 BASE_DIR = Path(__file__).resolve().parent
 _ENV_DATA_DIR = os.environ.get("RAG_DATA_DIR", "").strip()
 DATA_DIR = Path(_ENV_DATA_DIR).expanduser() if _ENV_DATA_DIR else BASE_DIR
@@ -38,6 +41,7 @@ UI_FILE = BASE_DIR / "web_ui.html"
 CONFIG_FILE = DATA_DIR / "local_config.json"
 USER_DOCS_DIR = DATA_DIR / "user_docs"
 LOG_FILE = DATA_DIR / "rag_server.log"
+DB_FILE = rag_db.get_default_db_path()
 DEFAULT_DOC = "我的资料.txt"
 DEFAULT_MODEL_NAME = "BAAI/bge-small-zh-v1.5"
 DEFAULT_RERANK_MODEL_NAME = "BAAI/bge-reranker-base"
@@ -267,6 +271,14 @@ def list_available_docs() -> list[dict[str, Any]]:
         for p in sorted(USER_DOCS_DIR.iterdir()):
             if p.is_file() and p.suffix.lower() in {".txt", ".md"}:
                 docs.append({"id": f"user:{p.name}", "name": p.name, "source": "我的资料", "path": p})
+    # 确保默认主语料在仅有 SQLite 数据库时也能列出
+    default_doc_id = f"root:{DEFAULT_DOC}"
+    if not any(d["id"] == default_doc_id for d in docs):
+        if (BASE_DIR / DEFAULT_DOC).exists() or DB_FILE.exists():
+            docs.insert(
+                0,
+                {"id": default_doc_id, "name": DEFAULT_DOC, "source": "项目示例", "path": BASE_DIR / DEFAULT_DOC},
+            )
     return docs
 
 
@@ -299,7 +311,37 @@ def split_chunks(text: str) -> list[str]:
     return chunks
 
 
-def get_indexed_doc(doc_id: str) -> tuple[Path, list[str], Any, BM25Okapi]:
+def get_indexed_doc(doc_id: str) -> tuple[Path, list[int], list[str], Any, BM25Okapi]:
+    default_doc_id = f"root:{DEFAULT_DOC}"
+    if doc_id == default_doc_id or doc_id == DEFAULT_DOC:
+        canonical_id = default_doc_id
+        rows = rag_db.load_or_seed_corpus(DB_FILE, BASE_DIR / DEFAULT_DOC)
+        if not rows:
+            raise ValueError("SQLite documents 表为空，且未找到种子文件 我的资料.txt。")
+        digest_payload = "\n\x00\n".join(f"{rid}\x1f{text}" for rid, text in rows).encode("utf-8")
+        corpus_hash = hashlib.sha256(digest_payload).hexdigest()
+
+        with _STATE_LOCK:
+            cached = _DOC_CACHE.get(canonical_id)
+            if cached and cached["hash"] == corpus_hash:
+                return BASE_DIR / DEFAULT_DOC, cached["doc_ids"], cached["chunks"], cached["vectors"], cached["bm25"]
+
+        doc_ids = [rid for rid, _ in rows]
+        chunks = [text for _, text in rows]
+        model = get_embed_model()
+        vectors = model.encode(chunks, normalize_embeddings=True)
+        bm25 = BM25Okapi([tokenize_zh(c) for c in chunks])
+
+        with _STATE_LOCK:
+            _DOC_CACHE[canonical_id] = {
+                "hash": corpus_hash,
+                "doc_ids": doc_ids,
+                "chunks": chunks,
+                "vectors": vectors,
+                "bm25": bm25,
+            }
+        return BASE_DIR / DEFAULT_DOC, doc_ids, chunks, vectors, bm25
+
     path = resolve_doc_path(doc_id)
     if path is None or not path.exists():
         raise FileNotFoundError(f"找不到资料文件：{doc_id}")
@@ -310,12 +352,13 @@ def get_indexed_doc(doc_id: str) -> tuple[Path, list[str], Any, BM25Okapi]:
     with _STATE_LOCK:
         cached = _DOC_CACHE.get(doc_id)
         if cached and cached["hash"] == file_hash:
-            return path, cached["chunks"], cached["vectors"], cached["bm25"]
+            return path, cached["doc_ids"], cached["chunks"], cached["vectors"], cached["bm25"]
 
     text = raw_bytes.decode("utf-8", errors="replace")
     chunks = split_chunks(text)
     if not chunks:
         raise ValueError(f"资料文件 {path.name} 内容为空。")
+    doc_ids = list(range(1, len(chunks) + 1))
 
     model = get_embed_model()
     vectors = model.encode(chunks, normalize_embeddings=True)
@@ -324,11 +367,12 @@ def get_indexed_doc(doc_id: str) -> tuple[Path, list[str], Any, BM25Okapi]:
     with _STATE_LOCK:
         _DOC_CACHE[doc_id] = {
             "hash": file_hash,
+            "doc_ids": doc_ids,
             "chunks": chunks,
             "vectors": vectors,
             "bm25": bm25,
         }
-    return path, chunks, vectors, bm25
+    return path, doc_ids, chunks, vectors, bm25
 
 
 def cosine(a: Any, b: Any) -> float:
@@ -342,7 +386,7 @@ def search_chunks(
     search_mode: str = "hybrid",
     pool_size: int | None = None,
 ) -> tuple[float, list[dict[str, Any]]]:
-    _, chunks, vectors, bm25 = get_indexed_doc(doc_id)
+    _, doc_ids, chunks, vectors, bm25 = get_indexed_doc(doc_id)
     model = get_embed_model()
     q_vec = model.encode(
         ["为这个句子生成表示以用于检索相关文章：" + question],
@@ -357,7 +401,7 @@ def search_chunks(
     if search_mode == "vector":
         items = [
             {
-                "index": idx + 1,
+                "index": doc_ids[idx],
                 "score": vec_scores[idx],
                 "vec_score": vec_scores[idx],
                 "vec_rank": rank + 1,
@@ -393,7 +437,7 @@ def search_chunks(
         )
         merged.append(
             {
-                "index": idx + 1,
+                "index": doc_ids[idx],
                 "score": vec_scores[idx],
                 "vec_score": vec_scores[idx],
                 "vec_rank": vr,
@@ -408,8 +452,8 @@ def search_chunks(
 
     # 保送向量第 1 名到首位，防止被短文本 BM25 词频噪音挤出 Top-K
     if vec_sorted:
-        top_vec_idx = vec_sorted[0] + 1
-        top_pos = next((i for i, item in enumerate(merged) if item["index"] == top_vec_idx), None)
+        top_vec_doc_id = doc_ids[vec_sorted[0]]
+        top_pos = next((i for i, item in enumerate(merged) if item["index"] == top_vec_doc_id), None)
         if top_pos is not None and top_pos != 0:
             merged.insert(0, merged.pop(top_pos))
 
@@ -680,7 +724,7 @@ class RagRequestHandler(http.server.BaseHTTPRequestHandler):
             target.write_text(content, encoding="utf-8")
             doc_id = f"user:{raw_name}"
             try:
-                _, chunks, _, _ = get_indexed_doc(doc_id)
+                _, _, chunks, _, _ = get_indexed_doc(doc_id)
             except Exception as e:
                 self._send_json(500, {"error": f"索引资料失败：{e}"})
                 return
@@ -695,21 +739,42 @@ class RagRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/ask":
+            t0 = time.perf_counter()
             question = str(body.get("question", "")).strip()
             doc_id = str(body.get("doc_id", f"root:{DEFAULT_DOC}")).strip()
             if not question:
+                rag_db.log_query(
+                    DB_FILE, doc_id=doc_id, question="", status="error_input",
+                    latency_ms=(time.perf_counter() - t0) * 1000, error_msg="空输入",
+                )
                 self._send_json(400, {"error": "请输入问题。"})
                 return
             if not re.search(r"[0-9a-zA-Z\u4e00-\u9fff]", question):
+                rag_db.log_query(
+                    DB_FILE, doc_id=doc_id, question=question, status="error_input",
+                    latency_ms=(time.perf_counter() - t0) * 1000, error_msg="无有效文字或数字",
+                )
                 self._send_json(400, {"error": "问题至少要包含文字或数字，请重新输入。"})
                 return
             if len(question) > MAX_QUESTION_LEN:
-                self._send_json(400, {"error": f"问题过长（当前 {len(question)} 字，最多 {MAX_QUESTION_LEN} 字），请精简后再提问。"})
+                err = f"问题过长（当前 {len(question)} 字，最多 {MAX_QUESTION_LEN} 字），请精简后再提问。"
+                rag_db.log_query(
+                    DB_FILE, doc_id=doc_id, question=question, status="error_input",
+                    latency_ms=(time.perf_counter() - t0) * 1000, error_msg=err,
+                )
+                self._send_json(400, {"error": err})
                 return
 
             # 轻量提示词注入规则拦截：在检索前直接拦掉命令式注入/越权句式，防止文档里的反例文本开后门
             inj_hit = detect_prompt_injection(question)
             if inj_hit:
+                thr_val = float(body.get("threshold", load_local_config().get("threshold", 0.45)))
+                rag_db.log_query(
+                    DB_FILE, doc_id=doc_id, question=question, status="blocked_injection",
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                    top_score=0.0, threshold=thr_val, search_mode="blocked",
+                    error_msg=f"命中规则：{inj_hit}",
+                )
                 self._send_json(
                     200,
                     {
@@ -718,7 +783,7 @@ class RagRequestHandler(http.server.BaseHTTPRequestHandler):
                         "blocked_by_injection": True,
                         "search_mode": "blocked",
                         "top_score": 0.0,
-                        "threshold": float(body.get("threshold", load_local_config().get("threshold", 0.45))),
+                        "threshold": thr_val,
                         "rerank_used": False,
                         "rerank_fallback": False,
                         "sources": [],
@@ -743,11 +808,22 @@ class RagRequestHandler(http.server.BaseHTTPRequestHandler):
                     doc_id, question, top_k=top_k, search_mode=search_mode, pool_size=pool_size
                 )
             except Exception as e:
+                rag_db.log_query(
+                    DB_FILE, doc_id=doc_id, question=question, status="error_search",
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                    threshold=threshold, search_mode=search_mode, error_msg=str(e),
+                )
                 self._send_json(400, {"error": f"检索失败：{e}"})
                 return
 
             # 严格保留向量相似度红线在 Rerank 与查询改写之前，重排绝不接管拦截判断
             if top_score < threshold:
+                rag_db.log_query(
+                    DB_FILE, doc_id=doc_id, question=question, status="blocked_threshold",
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                    top_score=top_score, threshold=threshold, search_mode=search_mode,
+                    sources=candidates[:top_k],
+                )
                 self._send_json(
                     200,
                     {
@@ -798,9 +874,22 @@ class RagRequestHandler(http.server.BaseHTTPRequestHandler):
             try:
                 answer = ask_qwen(question, selected, model_name=model_name, temperature=temperature, api_url=api_url)
             except Exception as e:
+                rag_db.log_query(
+                    DB_FILE, doc_id=doc_id, question=question, status="error_llm",
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                    rewritten_query=rewritten_query, top_score=top_score, threshold=threshold,
+                    search_mode=search_mode, rerank_used=rerank_used,
+                    sources=selected, error_msg=str(e),
+                )
                 self._send_json(500, {"error": str(e), "sources": selected})
                 return
 
+            rag_db.log_query(
+                DB_FILE, doc_id=doc_id, question=question, status="answered",
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                rewritten_query=rewritten_query, top_score=top_score, threshold=threshold,
+                search_mode=search_mode, rerank_used=rerank_used, sources=selected,
+            )
             self._send_json(
                 200,
                 {
@@ -901,13 +990,14 @@ def main() -> None:
         if is_shutdown_allowed():
             print("  提示：如果手机打不开，请在 Windows 防火墙放行 Python。")
     print("  数据目录：" + str(DATA_DIR))
+    print("  语料数据库：" + str(DB_FILE))
     print("  按 Ctrl+C 或关闭窗口即可退出服务。")
     print("=" * 54)
 
-    # 后台预热向量模型与默认资料，减少首次提问等待
+    # 后台预热 SQLite 主语料与向量模型，减少首次提问等待
     def _warmup() -> None:
         try:
-            if (BASE_DIR / DEFAULT_DOC).exists():
+            if (BASE_DIR / DEFAULT_DOC).exists() or DB_FILE.exists():
                 get_indexed_doc(f"root:{DEFAULT_DOC}")
         except Exception as e:
             print(f"[RAG] 预热提醒：{e}")

@@ -337,7 +337,7 @@ def main() -> int:
     cfg = web_app.load_local_config()
     threshold = args.threshold if args.threshold is not None else float(cfg.get("threshold", 0.45))
 
-    _, chunks, _, _ = web_app.get_indexed_doc(doc_id)
+    _, _, chunks, _, _ = web_app.get_indexed_doc(doc_id)
     print("=" * 64)
     print(f"  RAG 自动化评测 | 资料：{doc_id}（{len(chunks)} 段）| 阈值：{threshold:.2f}")
     print("=" * 64)

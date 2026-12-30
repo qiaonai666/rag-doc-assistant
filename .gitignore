@@ -5,9 +5,12 @@ step3.py
 .env
 *.key
 
-# 网页版本地配置（含 key）、日志、上传资料、Docker 运行数据与本机覆盖配置
+# 网页版本地配置（含 key）、日志、数据库、上传资料、Docker 运行数据与本机覆盖配置
 local_config.json
 *.log
+*.db
+*.db-wal
+*.db-shm
 user_docs/
 data/
 docker-compose.override.yml

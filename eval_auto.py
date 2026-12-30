@@ -346,6 +346,17 @@ def main() -> int:
     md = render_markdown(today, base_url, status, results, summary)
     args.out.write_text(md, encoding="utf-8")
     print(f"\n报告已写入：{args.out}")
+
+    # 自动把本次评测记录写入 SQLite（data/rag.db 或 rag.db），方便用 rag_sql.py 对比历次回归
+    try:
+        import rag_db
+
+        db_path = rag_db.get_default_db_path()
+        run_id = rag_db.record_eval_run(db_path, base_url, summary, results)
+        if run_id is not None:
+            print(f"评测记录已写入 SQLite：{db_path}（run_id=#{run_id}）")
+    except Exception as e:
+        print(f"提示：跳过 SQLite 评测记录写入：{e}")
     return 0
 
 

@@ -114,6 +114,33 @@ python eval_auto.py --url http://127.0.0.1:8765 --passcode 你的口令
   - **资料内召回 24/25 直接命中第 1 名**（CPU 重排均耗时约 **700 ms/题**；唯一未命中的口语题 `B06` 及 LLM 回答层的 `HTTP 500` 提示均因容器内未填 API Key，填入后可复跑完整 32/32）。
 - **实测顺手修复**：修复 `web_app.py` 原本把 `requirements.txt` 扫描进下拉资料列表的小问题，并在缓存重建后验证 `/api/status` 仅返回 `root:我的资料.txt`。
 
+### SQLite 语料迁移与管理（第十步）
+
+仅使用 Python 内置 `sqlite3`（零额外依赖、无数据库服务），将主语料从纯文本迁入单文件 SQLite 数据库（默认 `./data/rag.db`，可通过环境变量 `RAG_DB_PATH` 配置），原 `我的资料.txt` 原样保留作为备份与种子源：
+
+- **表结构**：主表 `documents` 包含 `id`、`content`、`category`、`source`、`created_at`、`updated_at`（严格保留原始段落编号，如 `#86` 仍为 `id=86`）；另含 `query_logs`、`eval_runs`、`eval_results` 用于查询与评测留痕（绝不记录 API Key）。
+- **自动建库与幂等迁移**：启动 `web_app.py` 时，若 `.db` 不存在或 `documents` 为空，会自动建表并从 `我的资料.txt` 幂等导入 162 条语料；否则直接按 `id` 升序从 SQLite 读取并自动感知变更重建索引（`0.45` 向量红线、查询改写区间 `[0.45, 0.65)` 与全部护栏逻辑均保持不变）。
+- **参数化 CRUD 工具**：新增 `corpus_cli.py`（支持 `migrate` / `count` / `get` / `add` / `update` / `delete` / `list-by-category` / `search`，全部使用 `?` 参数化查询；`update` / `delete` 仅针对单个 `id` 并打印前后对比）及交互查询终端 `rag_sql.py`。
+- **Docker 持久化**：`docker-compose.yml` 已透传 `RAG_DB_PATH=/app/data/rag.db` 并挂载 `./data:/app/data`，容器重建或删除后语料修改依然保留。
+
+```powershell
+# 幂等迁移（重复执行不会产生重复行）
+python corpus_cli.py migrate
+
+# 增删改查示例
+python corpus_cli.py add --content "新词条" --category "测试"
+python corpus_cli.py update --id 163 --content "更新后内容"
+python corpus_cli.py search --keyword "新词条"
+python corpus_cli.py delete --id 163
+```
+
+#### 本机与容器验收结果（2026-12-30）
+
+1. **迁移与幂等性**：首跑导入 `162` 行，二跑新增 `0` 行（总计 `162`）；`id=86` 与 `我的资料.txt` 第 86 段逐字一致；空库启动自动建表导入 `162` 行。
+2. **CRUD 冒烟**：对临时记录 `id=163` 完成新增 → 更新（含前后对比）→ 按分类列出 → 关键词搜索 → 删除（含前后对比），最终行数回到 `162`。
+3. **本机端到端评测（`eval_auto.py`，已配 API Key）**：总通过率 **32/32（100.0%）**，资料内 Top-1 / Top-3 均 **25/25（100.0%）**，护栏拦截 **7/7（100.0%）**（`N08` 精准命中 `#86` 第 1 名）。
+4. **容器无 Key 检索与持久化**：容器内 `RAG_DB_PATH=/app/data/rag.db`、无 Key 下检索命中 `#40` / `#86` 且全部 7 条护栏拦截通过；在容器内新增记录后执行 `docker compose down` + `up -d` 记录依然存在，清理后恢复 `162` 行。
+
 ## 下一步
 
 - 部署到云服务器时，将 `.env` 中的 `RAG_PASSCODE` 设为强口令并配置 HTTPS 反向代理

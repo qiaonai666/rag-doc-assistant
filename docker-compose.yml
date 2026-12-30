@@ -21,6 +21,8 @@ services:
       QWEN_API_URL: ${QWEN_API_URL:-}
       # 留空为免口令模式（适合本机）；部署到云服务器/局域网请务必设置强口令
       RAG_PASSCODE: ${RAG_PASSCODE:-}
+      # SQLite 语料与日志数据库路径（位于挂载卷 /app/data 下，重建容器不丢失）
+      RAG_DB_PATH: ${RAG_DB_PATH:-/app/data/rag.db}
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
     volumes:
       # 持久化网页端保存的配置（local_config.json）与上传的资料（user_docs/）
